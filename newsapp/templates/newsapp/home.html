@@ -1,0 +1,16 @@
+{% extends 'newsapp/base.html' %}
+
+{% block content %}
+<h2>Approved Articles</h2>
+{% if articles %}
+    {% for article in articles %}
+        <article>
+            <h3><a href="/articles/{{ article.id }}/">{{ article.title }}</a></h3>
+            <p class="meta">By {{ article.author.username }}{% if article.publisher %} | {{ article.publisher.name }}{% endif %}</p>
+            <p>{{ article.content|truncatechars:180 }}</p>
+        </article>
+    {% endfor %}
+{% else %}
+    <p>No approved articles available yet.</p>
+{% endif %}
+{% endblock %}

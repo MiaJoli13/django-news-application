@@ -1,13 +1,37 @@
+import requests
 from django.conf import settings
 from django.core.mail import send_mail
 from django.db.models import Q
+from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.views.decorators.http import require_POST
 from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Article, Newsletter, Publisher
 from .serializers import ArticleSerializer, NewsletterSerializer, PublisherSerializer
+
+
+def post_approved_log(base_url, article):
+	try:
+		url = f'{base_url}{reverse("approved-log")}'
+		requests.post(
+			url,
+			json={
+				'article_id': article.id,
+				'title': article.title,
+				'author': article.author.username,
+				'publisher': article.publisher.name if article.publisher else None,
+			},
+			headers={'X-Internal-Token': getattr(settings, 'INTERNAL_API_TOKEN', 'internal-dev-token')},
+			timeout=5,
+		)
+	except requests.RequestException:
+		pass
 
 
 class ArticleRolePermission(permissions.BasePermission):
@@ -24,7 +48,7 @@ class ArticleRolePermission(permissions.BasePermission):
 			return request.user.is_staff or request.user.role in {'journalist', 'editor'}
 
 		if request.method == 'DELETE':
-			return request.user.is_staff or request.user.role == 'editor'
+			return request.user.is_staff or request.user.role in {'journalist', 'editor'}
 
 		return False
 
@@ -39,6 +63,9 @@ class ArticleRolePermission(permissions.BasePermission):
 			return True
 
 		if request.user.role == 'journalist' and request.method in {'PUT', 'PATCH'}:
+			return obj.author_id == request.user.id
+
+		if request.user.role == 'journalist' and request.method == 'DELETE':
 			return obj.author_id == request.user.id
 
 		return False
@@ -68,6 +95,50 @@ class ArticleViewSet(viewsets.ModelViewSet):
 	def perform_create(self, serializer):
 		serializer.save(author=self.request.user, approved=False)
 
+	@action(detail=False, methods=['get'], url_path='subscribed')
+	def subscribed(self, request):
+		if request.user.role != 'reader' and not request.user.is_staff:
+			return Response({'detail': 'Only readers can access subscribed articles.'}, status=status.HTTP_403_FORBIDDEN)
+
+		queryset = Article.objects.filter(
+			approved=True
+		).filter(
+			Q(author__in=request.user.subscribed_journalists.all())
+			| Q(publisher__in=request.user.subscribed_publishers.all())
+		).distinct().order_by('-created_at')
+
+		serializer = self.get_serializer(queryset, many=True)
+		return Response(serializer.data)
+
+	@action(detail=True, methods=['post'], url_path='approve', permission_classes=[permissions.IsAuthenticated])
+	def approve(self, request, pk=None):
+		if not (request.user.is_staff or request.user.role == 'editor'):
+			return Response({'detail': 'Only editors can approve articles.'}, status=status.HTTP_403_FORBIDDEN)
+
+		article = self.get_object()
+		article.approved = True
+		article.save(update_fields=['approved'])
+
+		subscriber_emails = article.subscriber_emails()
+		if subscriber_emails:
+			send_mail(
+				subject=f'Approved article: {article.title}',
+				message=(
+					f'The article "{article.title}" has been approved and published.\n\n'
+					f'Author: {article.author.username}\n'
+				),
+				from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'no-reply@newsapp.local'),
+				recipient_list=subscriber_emails,
+				fail_silently=True,
+			)
+
+		self._post_approved_log(request, article)
+		return Response(self.get_serializer(article).data, status=status.HTTP_200_OK)
+
+	def _post_approved_log(self, request, article):
+		base_url = request.build_absolute_uri('/')[:-1]
+		post_approved_log(base_url, article)
+
 
 class PublisherViewSet(viewsets.ModelViewSet):
 	queryset = Publisher.objects.all().order_by('name')
@@ -84,28 +155,74 @@ class NewsletterViewSet(viewsets.ModelViewSet):
 		serializer.save(author=self.request.user)
 
 
-class ApproveArticleView(APIView):
-	permission_classes = [permissions.IsAuthenticated]
+class ApprovedArticleLogView(APIView):
+	permission_classes = [permissions.AllowAny]
 
 	def post(self, request):
-		if not (request.user.is_staff or request.user.role == 'editor'):
-			return Response({'detail': 'Only editors can approve articles.'}, status=status.HTTP_403_FORBIDDEN)
+		token = request.headers.get('X-Internal-Token')
+		expected = getattr(settings, 'INTERNAL_API_TOKEN', 'internal-dev-token')
+		if token != expected:
+			return Response({'detail': 'Invalid internal token.'}, status=status.HTTP_403_FORBIDDEN)
 
 		article_id = request.data.get('article_id')
-		if not article_id:
-			return Response({'detail': 'article_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+		title = request.data.get('title')
+		if not article_id or not title:
+			return Response({'detail': 'article_id and title are required.'}, status=status.HTTP_400_BAD_REQUEST)
 
-		article = get_object_or_404(Article, id=article_id)
-		article.approved = True
-		article.save(update_fields=['approved'])
+		return Response({'status': 'logged', 'article_id': article_id}, status=status.HTTP_200_OK)
 
-		if article.author.email:
-			send_mail(
-				subject='Your article was approved',
-				message=f'Your article "{article.title}" has been approved by an editor.',
-				from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'no-reply@newsapp.local'),
-				recipient_list=[article.author.email],
-				fail_silently=True,
-			)
 
-		return Response(ArticleSerializer(article).data, status=status.HTTP_200_OK)
+def home(request):
+	articles = Article.objects.filter(approved=True).select_related('author', 'publisher').order_by('-created_at')
+	return render(request, 'newsapp/home.html', {'articles': articles})
+
+
+def article_detail(request, pk):
+	article = get_object_or_404(Article.objects.select_related('author', 'publisher'), pk=pk, approved=True)
+	return render(request, 'newsapp/article_detail.html', {'article': article})
+
+
+def newsletter_list(request):
+	newsletters = Newsletter.objects.select_related('author').prefetch_related('articles').order_by('-created_at')
+	return render(request, 'newsapp/newsletter_list.html', {'newsletters': newsletters})
+
+
+def _is_editor(user):
+	return user.is_authenticated and (
+		user.is_staff
+		or user.role == 'editor'
+		or user.groups.filter(name='Editor').exists()
+	)
+
+
+def editor_pending_articles(request):
+	if not _is_editor(request.user):
+		return HttpResponseForbidden('Editors only')
+
+	pending_articles = Article.objects.filter(approved=False).select_related('author', 'publisher').order_by('-created_at')
+	return render(request, 'newsapp/editor_pending.html', {'pending_articles': pending_articles})
+
+
+@require_POST
+def editor_approve_article(request, pk):
+	if not _is_editor(request.user):
+		return HttpResponseForbidden('Editors only')
+
+	article = get_object_or_404(Article, pk=pk)
+	article.approved = True
+	article.save(update_fields=['approved'])
+
+	subscriber_emails = article.subscriber_emails()
+	if subscriber_emails:
+		send_mail(
+			subject=f'Approved article: {article.title}',
+			message=f'The article "{article.title}" is now available.',
+			from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'no-reply@newsapp.local'),
+			recipient_list=subscriber_emails,
+			fail_silently=True,
+		)
+
+	base_url = request.build_absolute_uri('/')[:-1]
+	post_approved_log(base_url, article)
+
+	return redirect('editor-pending-articles')

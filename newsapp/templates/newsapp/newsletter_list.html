@@ -1,0 +1,23 @@
+{% extends 'newsapp/base.html' %}
+
+{% block content %}
+<h2>Newsletters</h2>
+{% if newsletters %}
+    {% for newsletter in newsletters %}
+        <article>
+            <h3>{{ newsletter.title }}</h3>
+            <p class="meta">By {{ newsletter.author.username }}</p>
+            <p>{{ newsletter.description }}</p>
+            <ul>
+                {% for article in newsletter.articles.all %}
+                    <li>{{ article.title }}</li>
+                {% empty %}
+                    <li>No linked articles.</li>
+                {% endfor %}
+            </ul>
+        </article>
+    {% endfor %}
+{% else %}
+    <p>No newsletters created yet.</p>
+{% endif %}
+{% endblock %}

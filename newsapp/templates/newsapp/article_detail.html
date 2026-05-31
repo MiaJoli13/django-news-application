@@ -1,0 +1,9 @@
+{% extends 'newsapp/base.html' %}
+
+{% block content %}
+<article>
+    <h2>{{ article.title }}</h2>
+    <p class="meta">By {{ article.author.username }}{% if article.publisher %} | {{ article.publisher.name }}{% endif %}</p>
+    <p>{{ article.content }}</p>
+</article>
+{% endblock %}

@@ -1,23 +1,13 @@
-# News Application
+# Legacy Folder (Do Not Use)
 
-This project is a Django REST Framework News Application.
+This nested folder is retained only for backward compatibility.
 
-## Features
-- CRUD operations for articles
-- REST API endpoints
-- MariaDB database
-- Custom permissions
-- Home page
-- Admin panel
+Active project root: `/Users/mia/news_project`
+Active settings module: `config.settings`
 
-## Technologies Used
-- Python
-- Django
-- Django REST Framework
-- MariaDB
+Run the application from the active root:
 
-## How to Run
-1. Install dependencies
-2. Run migrations
-3. Create superuser
-4. Start server
+1. Install dependencies.
+1. Run migrations.
+1. Create superuser.
+1. Start server with `python manage.py runserver`.

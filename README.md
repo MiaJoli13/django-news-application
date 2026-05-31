@@ -11,12 +11,15 @@ A Django + Django REST Framework news platform with JWT authentication, role-bas
 - Articles with approval status
 - Publishers and newsletters
 - JWT authentication (`/api/token/`, `/api/token/refresh/`)
+- Front-end templates for article browsing and editor approval dashboard
 - Role-based API permissions:
   - Reader: view only
   - Journalist: create and edit own articles
   - Editor: approve and delete articles
-- Article approval endpoint: `POST /api/approved/`
+- Article approval endpoint: `POST /api/articles/<id>/approve/`
+- Subscribed article endpoint: `GET /api/articles/subscribed/`
 - Approval email notification (console backend in development)
+- Internal approved-article logging endpoint: `POST /api/approved/`
 - Unit/API tests
 
 ## Tech Stack
@@ -25,7 +28,7 @@ A Django + Django REST Framework news platform with JWT authentication, role-bas
 - Django 6
 - Django REST Framework
 - SimpleJWT
-- SQLite (default in this repo)
+- MariaDB (default) with optional SQLite fallback via `USE_SQLITE=1`
 - MySQL support via `mysqlclient`
 
 ## Project Structure
@@ -43,25 +46,25 @@ python3 -m venv venv
 source venv/bin/activate
 ```
 
-2. Install dependencies:
+1. Install dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-3. Run migrations:
+1. Run migrations:
 
 ```bash
 python manage.py migrate
 ```
 
-4. Create superuser:
+1. Create superuser:
 
 ```bash
 python manage.py createsuperuser
 ```
 
-5. Run server:
+1. Run server:
 
 ```bash
 python manage.py runserver
@@ -71,11 +74,13 @@ python manage.py runserver
 
 - Admin: `http://127.0.0.1:8000/admin/`
 - Articles: `http://127.0.0.1:8000/api/articles/`
+- Subscribed Articles: `http://127.0.0.1:8000/api/articles/subscribed/`
 - Publishers: `http://127.0.0.1:8000/api/publishers/`
 - Newsletters: `http://127.0.0.1:8000/api/newsletters/`
 - JWT Token: `http://127.0.0.1:8000/api/token/`
 - JWT Refresh: `http://127.0.0.1:8000/api/token/refresh/`
-- Approve Article: `http://127.0.0.1:8000/api/approved/`
+- Approve Article: `http://127.0.0.1:8000/api/articles/<id>/approve/`
+- Approved Log Receiver: `http://127.0.0.1:8000/api/approved/`
 
 ## Demo Users
 

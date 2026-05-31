@@ -1,4 +1,4 @@
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser, Group
 from django.db import models
 
 
@@ -7,6 +7,12 @@ ROLE_CHOICES = (
 	('editor', 'Editor'),
 	('journalist', 'Journalist'),
 )
+
+ROLE_GROUP_MAP = {
+	'reader': 'Reader',
+	'editor': 'Editor',
+	'journalist': 'Journalist',
+}
 
 
 class Publisher(models.Model):
@@ -21,6 +27,24 @@ class CustomUser(AbstractUser):
 	subscribed_publishers = models.ManyToManyField(Publisher, blank=True)
 	subscribed_journalists = models.ManyToManyField('self', blank=True, symmetrical=False)
 
+	def save(self, *args, **kwargs):
+		super().save(*args, **kwargs)
+		self._sync_group_with_role()
+		self._sync_role_specific_fields()
+
+	def _sync_group_with_role(self):
+		group_name = ROLE_GROUP_MAP.get(self.role)
+		if not group_name:
+			return
+
+		group, _ = Group.objects.get_or_create(name=group_name)
+		self.groups.set([group])
+
+	def _sync_role_specific_fields(self):
+		if self.role == 'journalist':
+			self.subscribed_publishers.clear()
+			self.subscribed_journalists.clear()
+
 
 class Article(models.Model):
 	title = models.CharField(max_length=255)
@@ -32,6 +56,21 @@ class Article(models.Model):
 
 	def __str__(self):
 		return self.title
+
+	def subscriber_emails(self):
+		from django.contrib.auth import get_user_model
+
+		User = get_user_model()
+		queryset = User.objects.filter(role='reader')
+		if self.publisher_id:
+			queryset = queryset.filter(
+				models.Q(subscribed_publishers=self.publisher)
+				| models.Q(subscribed_journalists=self.author)
+			)
+		else:
+			queryset = queryset.filter(subscribed_journalists=self.author)
+
+		return list(queryset.exclude(email='').values_list('email', flat=True).distinct())
 
 
 class Newsletter(models.Model):
