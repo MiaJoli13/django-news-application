@@ -1,3 +1,12 @@
+"""newsapp.views
+===============
+
+View functions and DRF ViewSets for the Django News Application.
+
+Includes role-based permission classes, article approval workflow,
+newsletter listing, and an internal approved-article logging endpoint.
+"""
+
 import requests
 from django.conf import settings
 from django.core.mail import send_mail
@@ -17,6 +26,14 @@ from .serializers import ArticleSerializer, NewsletterSerializer, PublisherSeria
 
 
 def post_approved_log(base_url, article):
+	"""
+	Send a POST request to the internal approved-article log endpoint.
+
+	Silently ignores any network errors so as not to interrupt the main flow.
+
+	:param base_url: The base URL of the running Django application.
+	:param article: The :class:`~newsapp.models.Article` instance that was approved.
+	"""
 	try:
 		url = f'{base_url}{reverse("approved-log")}'
 		requests.post(
@@ -35,6 +52,14 @@ def post_approved_log(base_url, article):
 
 
 class ArticleRolePermission(permissions.BasePermission):
+	"""
+	Custom DRF permission that restricts article write operations by role.
+
+	- Safe methods (GET, HEAD, OPTIONS): allowed for all.
+	- POST: staff or journalists only.
+	- PUT/PATCH/DELETE: staff, editors, or the article's own journalist.
+	"""
+
 	def has_permission(self, request, view):
 		if request.method in permissions.SAFE_METHODS:
 			return True
@@ -72,6 +97,12 @@ class ArticleRolePermission(permissions.BasePermission):
 
 
 class NewsletterRolePermission(permissions.BasePermission):
+	"""
+	Custom DRF permission that restricts newsletter write operations.
+
+	Write access is limited to staff, editors, and journalists.
+	"""
+
 	def has_permission(self, request, view):
 		if request.method in permissions.SAFE_METHODS:
 			return True
@@ -81,6 +112,14 @@ class NewsletterRolePermission(permissions.BasePermission):
 
 
 class ArticleViewSet(viewsets.ModelViewSet):
+	"""
+	ViewSet for listing, creating, updating, and deleting articles.
+
+	Custom actions:
+	- ``subscribed``: returns articles filtered by the reader's subscriptions.
+	- ``approve``: marks an article as approved (editors only).
+	"""
+
 	serializer_class = ArticleSerializer
 	permission_classes = [permissions.IsAuthenticated, ArticleRolePermission]
 
@@ -173,16 +212,19 @@ class ApprovedArticleLogView(APIView):
 
 
 def home(request):
+	"""Render the homepage with a list of all approved articles."""
 	articles = Article.objects.filter(approved=True).select_related('author', 'publisher').order_by('-created_at')
 	return render(request, 'newsapp/home.html', {'articles': articles})
 
 
 def article_detail(request, pk):
+	"""Render the detail page for a single approved article."""
 	article = get_object_or_404(Article.objects.select_related('author', 'publisher'), pk=pk, approved=True)
 	return render(request, 'newsapp/article_detail.html', {'article': article})
 
 
 def newsletter_list(request):
+	"""Render a page listing all newsletters with their linked articles."""
 	newsletters = Newsletter.objects.select_related('author').prefetch_related('articles').order_by('-created_at')
 	return render(request, 'newsapp/newsletter_list.html', {'newsletters': newsletters})
 
